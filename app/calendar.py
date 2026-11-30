@@ -10,12 +10,19 @@ logging.basicConfig(level=settings.LOG_LEVEL)
 logger = logging.getLogger(__name__)
 
 
-credentials = service_account.Credentials.from_service_account_file(
-    settings.GOOGLE_CREDENTIALS_FILE, scopes=settings.SCOPES
-)
-service = build("calendar", "v3", credentials=credentials)
+_service = None
+
+def get_service():
+    global _service
+    if _service is None:
+        credentials = service_account.Credentials.from_service_account_file(
+            settings.GOOGLE_CREDENTIALS_FILE, scopes=settings.SCOPES
+        )
+        _service = build("calendar", "v3", credentials=credentials)
+    return _service
 
 def get_events(start_time: datetime, end_time: datetime) -> List[dict]:
+    service = get_service()
     try:
         logger.info(f"Fetching events from {start_time} to {end_time}")
         events_result = (
@@ -48,6 +55,7 @@ def create_event(user_name: str, service_name: str, professional_name: str, star
         "end": {"dateTime": end_time.isoformat(), "timeZone": settings.TIMEZONE},
     }
     logger.info(f"Creating event for {user_name} - {service_name} with {professional_name} starting at {start_time} for {duration_minutes} minutes")
+    service = get_service()
     try:
         created_event = service.events().insert(calendarId=settings.GOOGLE_CALENDAR_ID, body=event).execute()
         return created_event.get("id")

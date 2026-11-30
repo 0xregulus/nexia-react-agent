@@ -6,7 +6,6 @@ from app.utils import DAY_MAP
 from app.calendar import is_slot_available, create_event
 from app.settings import settings
 import logging
-from app.configuration import settings
 from typing import List, Dict, Optional
 
 logging.basicConfig(level=settings.LOG_LEVEL)

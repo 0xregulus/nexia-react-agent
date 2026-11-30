@@ -10,4 +10,4 @@ run-bot:
 
 # Run Streamlit app
 run-streamlit:
-	PYTHONPATH=. streamlit run frontend.streamlit_app
+	PYTHONPATH=. streamlit run frontend/streamlit_app.py
