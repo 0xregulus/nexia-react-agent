@@ -1,127 +1,147 @@
-# Nexia - Multilingual Healthcare Assistant
+# Nexia — LangGraph ReAct Agent for Appointment Booking
 
-Nexia is a multilingual virtual assistant (Portuguese, Spanish, English) that helps users to:
-- Discover available healthcare services
-- Schedule medical appointments
-- Modify or cancel existing appointments
+A conversational agent that lists wellness services, checks professionals' availability against Google Calendar, and books appointments, served through a Streamlit web chat and a Telegram bot.
 
+## What it does and why
 
-## Features
+Small clinics and wellness practices often take bookings by hand over chat: a patient asks what is offered, staff check who is free, and someone types the appointment into a calendar. Nexia automates that loop with an LLM agent that calls real tools instead of guessing:
 
-- 📅 Schedule appointments with available professionals
-- 🔄 Modify scheduled times
-- 🗑️ Cancel appointments
-- 📱 Multilingual chat interface (Portuguese by default)
-- 🧠 Conversational memory for a better experience
-- 📅 Google Calendar integration
-- 🔄 Professional availability checking
+- **List services** defined in a YAML catalog (`data/services.yaml` ships with Fisioterapia, Acupuntura and Rolfing, each with price, duration, description and professionals).
+- **Find open slots** for a service or a specific professional. Slots come from each professional's weekly availability, split by the service duration, and are kept only if the Google Calendar has no event in that window.
+- **Schedule an appointment** by creating a Google Calendar event (`"<user> - <service>"`, professional in the description).
 
-## How the assistant works
+The system prompt and user-facing messages are in Portuguese (Brazil). Weekday parsing accepts Portuguese and Spanish day names.
 
-Nexia is implemented as a ReAct agent (Reason + Act), which works as follows:
+## How the agent works
 
-- 📥 Receives a user query as input
-- 🤔 Reasons about the query and decides the appropriate action
-- 🛠️ Executes the chosen action using available tools (e.g., calendar, list of services)
-- 👀 Observes the result of the action
-- 🔁 Repeats steps 2-4 until it can provide a suitable final answer to the user
+Nexia is a ReAct (Reason + Act) loop built with LangGraph:
 
-## Requirements
+1. `call_model` sends the system prompt (with the service names and current time injected) and the conversation to the LLM, which has the tools bound.
+2. If the reply contains tool calls, the graph routes to a `ToolNode` that runs them, then back to `call_model`.
+3. When the reply has no tool calls, the graph ends and the reply is returned to the user.
 
-- Python 3.8+
-- OpenAI API Key
-- Google Calendar API Credentials
+A step limit (`is_last_step`) and a `max_attempts` setting (default 3) return a fallback message instead of looping forever.
 
-## Installation
+## Architecture
 
-1. Clone the repository:
-```bash
-git clone [REPOSITORY_URL]
-cd nexia
+```mermaid
+flowchart LR
+    subgraph Frontends
+        ST[Streamlit chat<br/>frontend/streamlit_app.py]
+        TG[Telegram bot<br/>frontend/telegram_app.py]
+    end
+
+    subgraph Agent["LangGraph agent (app/graph.py)"]
+        CM[call_model] -->|tool calls| TN[ToolNode]
+        TN --> CM
+    end
+
+    ST --> Agent
+    TG --> Agent
+    TG <--> SS[(data/sessions.json)]
+    CM <--> LLM[LLM via LangChain<br/>default openai/gpt-4o]
+    TN --> SV[Service catalog<br/>data/services.yaml]
+    TN --> GC[Google Calendar API<br/>service account]
 ```
 
-2. Install dependencies:
+Agent tools (`app/tools.py`): `list_services`, `get_available_slots`, `get_slots_for_professional`, `schedule_appointment`.
+
+## Tech stack
+
+- **Python** (3.9+; uses `zoneinfo` and built-in generic types)
+- **LangGraph** (`StateGraph`, `ToolNode`) and **LangChain** (`init_chat_model`, so the provider is set by a `provider/model` string)
+- **OpenAI** as the default model provider (`openai/gpt-4o`)
+- **Google Calendar API** with a service-account credential
+- **Streamlit** (web chat) and **aiogram 3** (Telegram bot)
+- **pendulum**, **PyYAML**, **unidecode** (accent-insensitive service lookup), **pytest**
+
+## Run it locally
+
+### 1. Install
+
 ```bash
+git clone https://github.com/0xregulus/nexia-react-agent.git
+cd nexia-react-agent
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+pip install python-dotenv   # imported by app/settings.py but not listed in requirements.txt
 ```
 
-3. Set up environment variables:
+### 2. Configure
+
 ```bash
 cp .env.example .env
-# Edit the .env file with your credentials
 ```
 
-## Usage
+Then fill in `.env`. Variables read by `app/settings.py`:
 
-### Via Web Interface (Streamlit)
+| Variable | Purpose |
+| --- | --- |
+| `LLM_API_KEY` | API key for the LLM provider |
+| `GOOGLE_CALENDAR_ID` | Calendar to read and write (e.g. `primary`) |
+| `GOOGLE_CREDENTIALS_FILE` | Path to a Google service-account JSON key |
+| `TIMEZONE` | Timezone for slot checks and events (e.g. `America/Sao_Paulo`) |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot token (Telegram frontend only) |
+| `LOG_LEVEL`, `LOG_FILE` | Logging (defaults: `INFO`, `app.log`) |
+| `SERVICES_FILE`, `SESSIONS_FILE` | Optional paths (defaults: `data/services.yaml`, `data/sessions.json`) |
 
-1. Start the server:
+The calendar must be shared with the service account's email so it can read and create events. `credentials.json` and `.env` are git-ignored; never commit them.
+
+### 3. Run
+
+Web chat (Streamlit, opens on http://localhost:8501):
+
 ```bash
-make run-streamlit
+PYTHONPATH=. streamlit run frontend/streamlit_app.py
 ```
 
-2. Access the application in your browser:
-```
-http://localhost:8501
-```
+> The Makefile's `make run-streamlit` target passes `frontend.streamlit_app` (a module name) to `streamlit run`, which expects a file path; use the command above.
 
-### Via Telegram Interface
+Telegram bot (long polling):
 
-1. Start the Telegram bot:
 ```bash
 make run-bot
 ```
 
-2. Interact with the bot on Telegram: @NexiaAIBot.
+### 4. Test
 
-### Via Python API
-
-The assistant can be integrated via API:
-```python
-from app.agent import agent
-
-response = agent.chat("I want to schedule a psychology appointment")
-print(response)
-```
-
-## Tests
-
-To run unit tests:
 ```bash
 make test
 ```
 
-## Project Structure
+The tests in `tests/test_services.py` cover the service catalog, slot generation and scheduling, with the calendar calls mocked and a fixture catalog in `tests/mock_services.yaml`. Note that `app/calendar.py` loads the Google credentials when it is imported, so a valid `GOOGLE_CREDENTIALS_FILE` is still needed for the tests to start.
+
+## Project structure
 
 ```
-nexia/
+nexia-react-agent/
 ├── app/
-│   ├── agent.py         # Main assistant logic
-│   ├── calendar.py      # Google Calendar integration
-│   ├── fallback.py      # Fallback and clarification logic
-│   ├── memory.py        # Conversational memory management
-│   ├── prompts.py       # Prompts and multilingual messages
-│   ├── scheduler.py     # Scheduling management
-│   └── services.py      # Service management
-├── config/
-│   └── services.yaml    # Services configuration
+│   ├── graph.py          # LangGraph ReAct graph (call_model <-> tools)
+│   ├── tools.py          # Tools exposed to the LLM
+│   ├── services.py       # Service catalog, slot generation, scheduling
+│   ├── calendar.py       # Google Calendar: list events, check slot, create event
+│   ├── configuration.py  # Runtime config: model, prompt, API key, max attempts
+│   ├── state.py          # Graph state (messages + booking fields)
+│   ├── prompts.py        # System prompt
+│   ├── settings.py       # Environment variables
+│   └── utils.py          # Model loader, weekday map, message helpers
 ├── frontend/
-│   ├── streamlit_app.py # Web interface with Streamlit
-│   └── telegram_app.py  # Telegram interface with Aiogram
-├── tests/
-│   └── test_nexia.py    # Unit tests
-├── requirements.txt      # Project dependencies
-└── README.md            # Documentation
+│   ├── streamlit_app.py  # Web chat
+│   ├── telegram_app.py   # Telegram bot (aiogram)
+│   └── sessions.py       # JSON persistence for Telegram conversations
+├── data/services.yaml    # Service catalog
+├── tests/                # pytest suite + mock catalog
+├── .env.example
+├── Makefile
+└── requirements.txt
 ```
 
-## Contribution
+## Limitations and next steps
 
-1. Fork the project
-2. Create a branch for your feature (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-## License
-
-This project is licensed under the MIT License. See the LICENSE file for more details.
+- **Booking only.** There are no tools to modify or cancel an appointment yet.
+- **Availability is calendar-wide.** A slot is "free" only if the whole calendar has no event in that window; it is not tracked per professional, and `schedule_appointment` does not let the user pick a professional.
+- **Weekday-based scheduling.** Bookings resolve a weekday name (e.g. `quarta-feira`) to its next occurrence; specific dates are not supported when booking.
+- **Portuguese-only prompts.** Responses and fallbacks are hard-coded in Portuguese; `DEFAULT_LANGUAGE` in `.env.example` and the `langdetect` dependency are not used yet.
+- **Session handling.** Streamlit history lives in the browser session only. Telegram history is saved to `data/sessions.json`, but it is keyed by integer user IDs that come back as strings after a restart, so prior conversations are not picked up.
+- **Test setup** needs Google credentials at import time (see above); lazy client creation would let the tests run offline.
+- **No CI** is configured.
