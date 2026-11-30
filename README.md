@@ -64,7 +64,6 @@ git clone https://github.com/0xregulus/nexia-react-agent.git
 cd nexia-react-agent
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-pip install python-dotenv   # imported by app/settings.py but not listed in requirements.txt
 ```
 
 ### 2. Configure
@@ -95,8 +94,6 @@ Web chat (Streamlit, opens on http://localhost:8501):
 PYTHONPATH=. streamlit run frontend/streamlit_app.py
 ```
 
-> The Makefile's `make run-streamlit` target passes `frontend.streamlit_app` (a module name) to `streamlit run`, which expects a file path; use the command above.
-
 Telegram bot (long polling):
 
 ```bash
@@ -109,7 +106,7 @@ make run-bot
 make test
 ```
 
-The tests in `tests/test_services.py` cover the service catalog, slot generation and scheduling, with the calendar calls mocked and a fixture catalog in `tests/mock_services.yaml`. Note that `app/calendar.py` loads the Google credentials when it is imported, so a valid `GOOGLE_CREDENTIALS_FILE` is still needed for the tests to start.
+The tests in `tests/test_services.py` cover the service catalog, slot generation and scheduling, with the calendar calls mocked and a fixture catalog in `tests/mock_services.yaml`.
 
 ## Project structure
 
@@ -143,5 +140,4 @@ nexia-react-agent/
 - **Weekday-based scheduling.** Bookings resolve a weekday name (e.g. `quarta-feira`) to its next occurrence; specific dates are not supported when booking.
 - **Portuguese-only prompts.** Responses and fallbacks are hard-coded in Portuguese; `DEFAULT_LANGUAGE` in `.env.example` and the `langdetect` dependency are not used yet.
 - **Session handling.** Streamlit history lives in the browser session only. Telegram history is saved to `data/sessions.json`, but it is keyed by integer user IDs that come back as strings after a restart, so prior conversations are not picked up.
-- **Test setup** needs Google credentials at import time (see above); lazy client creation would let the tests run offline.
 - **No CI** is configured.
